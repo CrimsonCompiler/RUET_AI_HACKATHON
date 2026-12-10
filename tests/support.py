@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
-from io import BytesIO
 import socket
 import threading
 import time
 import urllib.error
 import urllib.request
 
-from engine import NightWatch
-from app import Handler, NightWatchHTTPServer
+import httpx
+import uvicorn
+
+from app import create_app
 
 REPO_ROOT = None  # set by conftest
 
@@ -254,18 +256,26 @@ class LiveService:
     """Run the real HTTP handler on an ephemeral port for a test."""
 
     def __init__(self):
-        handler = type("TestHandler", (Handler,), {"service": NightWatch()})
-        self.httpd = NightWatchHTTPServer(("127.0.0.1", 0), handler)
-        self.httpd.daemon_threads = True
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        listener = socket.socket()
+        try:
+            listener.bind(("127.0.0.1", 0))
+        except OSError:
+            listener.close()
+            raise
+        self.base_url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        self.server = uvicorn.Server(uvicorn.Config(create_app(), log_level="warning"))
+        self.thread = threading.Thread(target=self.server.run, kwargs={"sockets": [listener]}, daemon=True)
         self.thread.start()
-        host, port = self.httpd.server_address[:2]
-        self.base_url = f"http://{host}:{port}"
-        self.service = handler.service
+        deadline = time.monotonic() + 5
+        while not self.server.started:
+            if not self.thread.is_alive() or time.monotonic() >= deadline:
+                self.close()
+                listener.close()
+                raise RuntimeError("Uvicorn did not start")
+            time.sleep(0.01)
 
     def close(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
+        self.server.should_exit = True
         self.thread.join(timeout=5)
 
     def request(self, method, path, payload=None, *, raw=None, timeout=10.0):
@@ -315,28 +325,36 @@ class Response:
 
 
 class BufferedService(LiveService):
-    """Exercise request parsing, handler, and response framing without a TCP listener."""
+    """Exercise the ASGI application without a TCP listener."""
+
+    base_url = "http://buffered.test"
 
     def __init__(self):
-        self.handler = type("BufferedHandler", (Handler,), {"service": NightWatch()})
-        self.base_url = "http://buffered.test"
+        self.app = create_app()
+
+    def close(self):
+        pass
 
     def request(self, method, path, payload=None, *, raw=None, timeout=10.0):
         data = raw if raw is not None else json.dumps(payload)
-        if isinstance(data, str):
-            data = data.encode()
-        headers = (f"{method} {path} HTTP/1.1\r\nHost: buffered.test\r\n"
-                   f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\nConnection: close\r\n\r\n")
-        handler = self.handler.__new__(self.handler)
-        handler.rfile = BytesIO(headers.encode() + data)
-        handler.wfile = BytesIO()
         start = time.monotonic()
-        handler.handle()
-        head, body = handler.wfile.getvalue().split(b"\r\n\r\n", 1)
-        lines = head.decode().splitlines()
-        headers = dict(line.split(": ", 1) for line in lines[1:])
-        assert len(body) == int(headers["Content-Length"])
-        return Response(int(lines[0].split()[1]), json.loads(body), time.monotonic() - start, headers["Content-Type"])
+        async def send():
+            transport = httpx.ASGITransport(app=self.app)
+            async with httpx.AsyncClient(transport=transport, base_url=self.base_url) as client:
+                request = asyncio.create_task(
+                    client.request(method, path, content=data, headers={"Content-Type": "application/json"})
+                )
+                # Restricted sandboxes can suppress the loop's socket wakeups.
+                deadline = time.monotonic() + timeout
+                while not request.done() and time.monotonic() < deadline:
+                    await asyncio.wait({request}, timeout=0.01)
+                if not request.done():
+                    request.cancel()
+                    raise TimeoutError(path)
+                return request.result()
+
+        result = asyncio.run(send())
+        return Response(result.status_code, result.json(), time.monotonic() - start, result.headers["Content-Type"])
 
     def replay_request(self, base_url, method, path, payload=None, timeout=10.0):
         response = self.request(method, path, payload, timeout=timeout)

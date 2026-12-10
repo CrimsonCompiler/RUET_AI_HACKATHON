@@ -1,3 +1,5 @@
-# Runtime uses only Python's standard library.
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
 # Required for the automated test suite.
 pytest>=8.0,<10.0
+httpx>=0.27,<1

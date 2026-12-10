@@ -25,7 +25,10 @@ def service(request, monkeypatch):
     if request.config.getoption("--buffered-http"):
         buffered = BufferedService()
         monkeypatch.setattr(replay_night, "http_json", buffered.replay_request)
-        yield buffered
+        try:
+            yield buffered
+        finally:
+            buffered.close()
         return
     live = LiveService()
     try:

@@ -1,80 +1,57 @@
-"""Minimal production adapter for the Night Watch engine.
-
-Run locally with:
-    python app.py
-"""
-from __future__ import annotations
-
+"""FastAPI adapter for the Night Watch engine."""
 import json
 import os
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
 
 from engine import EngineError, NightWatch
 
 
-ENGINE = NightWatch()
+def reject_constant(value: str):
+    raise ValueError(value)
 
 
-class NightWatchHTTPServer(ThreadingHTTPServer):
-    request_queue_size = 128
+def create_app() -> FastAPI:
+    service = NightWatch()
+    api = FastAPI(title="Night Watch", redirect_slashes=False)
 
+    @api.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException):
+        if exc.status_code == 404:
+            return JSONResponse({"error": "NOT_FOUND"}, status_code=404)
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
 
-class Handler(BaseHTTPRequestHandler):
-    service = ENGINE
-    protocol_version = "HTTP/1.1"
+    @api.get("/health")
+    async def health():
+        return {"status": "ok"}
 
-    def _send(self, status: int, body: dict):
-        data = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self):
-        if self.path == "/health":
-            self._send(200, {"status": "ok"})
-        else:
-            self._send(404, {"error": "NOT_FOUND"})
-
-    def do_POST(self):
-        if self.path != "/decide":
-            self._send(404, {"error": "NOT_FOUND"})
-            return
+    @api.post("/decide")
+    async def decide(request: Request):
         try:
-            length = int(self.headers.get("Content-Length", "-1"))
-            if length < 0:
-                raise ValueError
-            raw = self.rfile.read(length)
-            def invalid_constant(value):
-                raise ValueError(value)
-            event = json.loads(raw, parse_constant=invalid_constant)
+            event = json.loads(await request.body(), parse_constant=reject_constant)
             if not isinstance(event, dict):
                 raise ValueError
-        except Exception:
-            self._send(400, {"error": "MALFORMED_JSON"})
-            return
+        except (ValueError, UnicodeError):
+            return JSONResponse({"error": "MALFORMED_JSON"}, status_code=400)
+
         try:
-            status, body = self.service.decide_with_status(event)
-            self._send(status, body)
+            # Sequence gaps can block the synchronous engine. Keep those waits off the event loop.
+            status, body = await run_in_threadpool(service.decide_with_status, event)
+            return JSONResponse(body, status_code=status)
         except EngineError as exc:
-            self._send(exc.status, {"error": exc.code})
+            return JSONResponse({"error": exc.code}, status_code=exc.status)
         except Exception:
-            # Do not leak internals or return a non-JSON body to the grader.
-            self._send(400, {"error": "INVALID_FIELD"})
+            return JSONResponse({"error": "INVALID_FIELD"}, status_code=400)
 
-    def log_message(self, *_args):
-        return
+    return api
 
 
-def main():
-    host = "0.0.0.0"
-    port = int(os.environ.get("PORT", "8080"))
-    server = NightWatchHTTPServer((host, port), Handler)
-    print(f"Night Watch listening on {host}:{port}")
-    server.serve_forever()
+app = create_app()
 
 
 if __name__ == "__main__":
-    main()
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), workers=1)

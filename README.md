@@ -18,7 +18,7 @@ Night Watch receives financial events, evaluates natural-language fraud rules, m
 ## Technology Stack
 
 - Python 3.11+
-- Python standard library HTTP server
+- FastAPI served by Uvicorn
 - JSON request/response format
 - Pytest test suite
 - No database or external service required
@@ -113,4 +113,4 @@ Build Command: pip install -r requirements.txt
 Start Command: python app.py
 ```
 
-The application reads Render's `PORT` environment variable automatically.
+The application reads Render's `PORT` environment variable automatically. Run one worker on one instance because session state lives in memory. Requests run concurrently within that worker, and the engine coordinates events for each session.

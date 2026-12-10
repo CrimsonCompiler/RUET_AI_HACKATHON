@@ -33,9 +33,9 @@ python -m pytest tests/api -q
 python -m pytest tests/e2e -q
 ```
 
-Each API/E2E test starts the real `ThreadingHTTPServer` on an ephemeral port, so no manual process is needed.
+Each API/E2E test starts Uvicorn on an ephemeral port, so no manual process is needed.
 
-In environments that prohibit binding sockets, run `python -m pytest -q --buffered-http` to exercise the same HTTP handler with in-memory request and response streams.
+In environments that prohibit binding sockets, run `python -m pytest -q --buffered-http` to exercise the same FastAPI app through its ASGI test client.
 
 ## Run the Night 0 replay against a deployed service
 
