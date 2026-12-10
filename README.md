@@ -15,13 +15,12 @@ GET  /health
 POST /decide
 ```
 
-Set `PORT` in the deployment platform and update `app.py` if the host does
-not route traffic to port 8080.
+Set `PORT` to select a different port. Run one threaded process per deployment so all requests for a session share the same in-memory ledger.
 
 ## Test
 
 ```bash
-python -m unittest -v
+python -m pytest -q
 ```
 
-The implementation is dependency-free and uses Python's standard library.
+The service uses Python's standard library. The full test suite requires pytest and permission to bind a loopback socket.

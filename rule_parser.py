@@ -57,11 +57,13 @@ def _conv_elem(e: str, Q: list) -> Any:
         return None
     if re.fullmatch(r"-?\d+", e):
         return int(e)
+    if e == "60 ormore":
+        return "60+"
     return ENUM_WORDS.get(e.replace("_", " "), ENUM_WORDS.get(e, e.upper()))
 
 
 def normalise(text: str):
-    t = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    t = text
     Q: list[str] = []
 
     def q(m):
@@ -69,18 +71,24 @@ def normalise(text: str):
         return f" __q{len(Q) - 1}__ "
 
     t = re.sub(r'"((?:[^"\\]|\\.)*)"', q, t)
-    t = t.lower()
+    t = re.sub(r'“([^”]*)”', q, t)
+    t = t.lower().replace("’", "'").replace("‘", "'")
+    t = re.sub(r"\s+", " ", t)
     t = re.sub(r"\b(?:don't|do not)\b", "dont", t)
     t = re.sub(r"'s\b", "", t)
     t = t.replace("'", "")
     # ``or`` is normally a condition connector, but this exact phrase is
     # part of the is_missing operator and must remain inside one leaf.
     t = re.sub(r"\bmissing\s+or\s+null\b", "missing_or_null", t)
-    t = re.sub(r"\ball of an empty list of conditions, which is always true\b", "empty_all", t)
+    t = re.sub(r"\ball of an empty list of conditions(?: are met)?, which is always true\b", "empty_all", t)
     t = re.sub(r"\b(?:any one of|any of) an empty list of conditions, which is never true\b", "empty_any", t)
     t = re.sub(r"\bonce (?:that|it|this) matches\b", " ", t)
     t = re.sub(r"\bor more\b", "ormore", t)
     t = re.sub(r"\bor less\b", "orless", t)
+    t = re.sub(r"\bequals\b", "is equal to", t)
+    t = re.sub(r",?\s*(?:and )?(?:the current event|this one) also counts(?: if it qualifies)?\b,?", " including this one ", t)
+    # Bind inclusive-window modifiers to the feature before splitting condition lists.
+    t = re.sub(r",?\s*(?:and )?(?:including|counting) (?:this|the current) (?:one|event|payment|transaction|transfer)\b(?: if it qualifies)?,?", " including this one ", t)
     L: list = []
 
     def lst(m):
@@ -151,7 +159,7 @@ CONN = re.compile(
     r"(?P<not>it is not the case that)"
     r"|(?P<fill>on top of (?:both of )?(?:those|that|these)(?: both)?|in addition(?: to (?:that|those))?|as well as that|\balso\b)"
     r"|(?P<allof>all of (?:these|the following)\s*:?)"
-    r"|(?P<anyof>any one of (?:these|the following)\s*:?|any of these\s*:?)"
+    r"|(?P<anyof>(?:any one of (?:these|the following)|any of these)(?: is true)?\s*:?)"
     r"|(?P<emptyall>empty_all)|(?P<emptyany>empty_any)"
     r"|(?P<nthings>(?:two|three|four|five|six|seven|eight|nine|\d+) things(?: all)?(?: come together| are true| must hold| hold)?\s*:?)"
     r"|(?P<both>\bboth\b)|(?P<either>\beither\b)"
@@ -204,14 +212,16 @@ class P:
         while self.peek() in ("SEP", "AND", "FILL"):
             self.i += 1
 
-    def items(self, limit=None):
+    def items(self, limit=None, allow_or=False):
         out = []
         while True:
             self.skip_seps()
             if self.peek() is None or (limit is not None and len(out) >= limit):
                 break
-            if self.peek() in ("OR",):
-                raise Bail("bare or")
+            if self.peek() == "OR":
+                if not allow_or or not out:
+                    raise Bail("bare or")
+                self.take()
             out.append(self.item())
         return out
 
@@ -240,7 +250,7 @@ class P:
                 raise Bail("empty all-of")
             return {"all": xs}
         if k == "ANYOF":
-            xs = self.items()
+            xs = self.items(allow_or=True)
             if not xs:
                 raise Bail("empty any-of")
             return {"any": xs}
@@ -276,8 +286,10 @@ NUMPATS = [
     (r"\b(?:is|are|was|were) not equal to (?:the number )?(-?\d+)\b", "neq"),
     (r"\b(?:is|are|was|were) something other than (?:the number )?(-?\d+)\b", "neq"),
     (r"\b(?:is|are|was|were) (?:exactly |equal to )(?:the number )?(-?\d+)\b", "eq"),
+    (r"\b(?:is|are|was|were) (-?\d+)\b", "eq"),
 ]
-ENUMW = r"(npsb|beftn|rtgs|internal|online|pos|student|salaried|business|elderly|general|expat family)"
+ENUMW = r"(npsb|beftn|rtgs|internal|online|pos|student|salaried|business|elderly|general|expat family|fraud|legit)"
+ENUM_WORDS.update({"fraud": "FRAUD", "legit": "LEGIT"})
 
 
 def cmp_num(s, Q, L):
@@ -297,6 +309,10 @@ def cmp_num(s, Q, L):
 
 
 def cmp_bool(s, Q, L):
+    m = re.search(r"\b(?:is|are|was|were) (not equal to |something other than |equal to )?null\b", s)
+    if m:
+        op = "neq" if m.group(1) in ("not equal to ", "something other than ") else "eq"
+        return op, None, cut(s, m)
     m = MISSING.search(s)
     if m:
         return "is_missing", None, cut(s, m)
@@ -334,7 +350,7 @@ def cmp_str(s, Q, L):
 
 def cmp_pred(default: bool):
     def f(s, Q, L):
-        r = cmp_bool(s, Q, L)
+        r = cmp_bool(s, Q, L) or cmp_str(s, Q, L) or cmp_num(s, Q, L)
         return r if r else ("eq", default, s)
     return f
 
@@ -402,7 +418,7 @@ fam(r"\bnot (?:been )?confirmed(?: as)?(?: a)? fraudster\b", "counterparty.confi
 fam(r"\bbeneficiar(?:y|ies)\b", "counterparty.mins_since_beneficiary_add", "num",
     "payee added add saved as beneficiary latest last since whole", guard=AGO)
 fam(r"\bfirst (?:paid|seen)\b", "counterparty.first_seen_days", "num", "payee first paid seen", guard=r"\bdays?\b")
-fam(r"\busual (?:city|district|place|location)\b(?: is true| is false)?", "txn.geo_is_home", cmp_pred(True),
+fam(r"\busual (?:city|district|place|location)\b", "txn.geo_is_home", cmp_pred(True),
     "made from event geo place exactly whether", guard=r"\busual\b", val="geo_home")
 # ---- built-ins ----
 fam(r"percent(?:age)? of (?:the )?(?:customer )?average monthly(?: outgoing| spending)?(?: amount)?",
@@ -411,13 +427,18 @@ fam(r"(?:available|account) balance|could still spend|can still spend", "account
 fam(r"\bhour\b", "txn.hour", "num", "day dhaka clock showed happened local time of")
 fam(r"average monthly (?:outgoing|spending)(?: amount)?", "event.customer.avg_monthly_out", "num", "amount")
 fam(r"\baccount age\b|\bdays old\b|\baccount opened\b", "event.customer.account_age_days", "num", "age opened old days")
-fam(r"\blast active\b|\binactive\b", "event.customer.last_active_days", "num", "last active inactive days")
+fam(r"\blast active\b|\binactive\b|\blast activity\b", "event.customer.last_active_days", "num", "last active inactive days")
+fam(r"\bpayee is new\b", "counterparty.is_new", cmp_pred(True), "whether")
+fam(r"\b(?:secret )?risk score\b", "unsupported.risk_score", "num")
+fam(r"\b(?:own |source )?account (?:id|identifier)\b", "event.account_id", "str")
+fam(r"\b(?:analyst )?verdict\b", "event.verdict", "str", "analysts")
+fam(r"\b(?:sequence number|seq) of the earlier event\b", "event.ref_seq", "num", "verdict about")
 
 # ---- less common current-event fields ----
 fam(r"\b(?:whether )?(?:the )?login (?:succeeded|worked|was successful)\b",
-    "event.success", "bool", "login whether")
+    "event.success", cmp_pred(True), "login whether")
 fam(r"\b(?:old|previous) device(?: id)?\b", "event.old_device_id", "str", "device change")
-fam(r"\bbeneficiar(?:y|ies) account\b", "event.beneficiary.account_id", "str", "saved payee add")
+fam(r"\bbeneficiar(?:y|ies) account(?: id| identifier)?\b", "event.beneficiary.account_id", "str", "saved payee add")
 fam(r"\bbeneficiar(?:y|ies) bank\b", "event.beneficiary.bank", "str", "saved payee add")
 fam(r"\bbeneficiar(?:y|ies) name\b", "event.beneficiary.name", "str", "saved payee add")
 fam(r"\b(?:payee )?(?:first[- ]seen|first paid) date\b",
@@ -527,8 +548,8 @@ fam(r"\bdifferent devices?\b", lambda w, a, i, m: ("f.devices_60m" if w == 60 el
     "num", "logins login used number of earlier", win=True, inc="any")
 fam(r"\btrormfs\b", lambda w, a, i, m: ("f.dev_big_60m" if w == 60 else f"unsupported.dev_big_{w}m") if "device" in a and not i else None,
     "num", "device number of earlier amount transfers cash-outs 10000 taka", win=True, inc="any", val="big10000")
-fam(r"\btrorlogin\b", lambda w, a, i, m: "f.cust_amt_60m" if w == 60 and not i else None,
-    "num", "customer sum total amount earlier over", win=True, inc="any")
+fam(r"\btrorlogin\b", lambda w, a, i, m: "f.cust_amt_60m" if w == 60 and not i else "unsupported.customer_amount",
+    "num", "customer sum total amount amounts earlier over", win=True, inc="any", guard=r"\b(?:sum|total)\b")
 
 
 # ---- memo ----
@@ -609,7 +630,7 @@ def make_leaf(Q, L):
             # special value extractions that consume extra phrases
             if val == "small_card":
                 ms = FAMS_CARD_SMALL.search(rest)
-                if ms and "small" in name or (ms and name == "f.small_card_10m"):
+                if ms and "small" in name:
                     rest = cut(rest, ms)
             if val == "big10000":
                 ms = re.search(r"(?:of )?(?:at least 10000|10000 taka ormore|10000 ormore)", rest)
@@ -624,6 +645,13 @@ def make_leaf(Q, L):
                     return {"fact": name, "op": "eq", "value": value}
                 continue
             c = (KINDS[cmp] if isinstance(cmp, str) else cmp)(rest, Q, L)
+            if not c and isinstance(cmp, str):
+                # An explicitly typed operand can differ from the fact type.
+                # Preserve it so the evaluator applies the strict JSON comparison.
+                for parse_operand in (cmp_str, cmp_bool, cmp_num):
+                    c = parse_operand(rest, Q, L)
+                    if c:
+                        break
             if not c:
                 continue
             op, value, rest2 = c
@@ -651,6 +679,11 @@ def parse_rule(text: str) -> dict:
     return {"when": when, "then": then, "stop": stop}
 
 
+def compile_rule(rule: dict) -> dict:
+    metadata = {k:rule[k] for k in ("id", "priority", "enabled")}
+    return metadata | parse_rule(rule["text"]) if rule["enabled"] else metadata
+
+
 def compile_ruleset(ruleset: dict) -> dict:
     """Compile a complete ruleset while preserving the grader's metadata.
 
@@ -666,13 +699,7 @@ def compile_ruleset(ruleset: dict) -> dict:
     for rule in ruleset["rules"]:
         if not rule["enabled"]:
             continue
-        parsed = parse_rule(rule["text"])
-        compiled["rules"].append({
-            "id": rule["id"],
-            "priority": rule["priority"],
-            "enabled": True,
-            **parsed,
-        })
+        compiled["rules"].append(compile_rule(rule))
     compiled["rules"].sort(key=lambda r: (r["priority"], r["id"]))
     return compiled
 

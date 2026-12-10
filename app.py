@@ -15,7 +15,12 @@ from engine import EngineError, NightWatch
 ENGINE = NightWatch()
 
 
+class NightWatchHTTPServer(ThreadingHTTPServer):
+    request_queue_size = 128
+
+
 class Handler(BaseHTTPRequestHandler):
+    service = ENGINE
     protocol_version = "HTTP/1.1"
 
     def _send(self, status: int, body: dict):
@@ -42,14 +47,16 @@ class Handler(BaseHTTPRequestHandler):
             if length < 0:
                 raise ValueError
             raw = self.rfile.read(length)
-            event = json.loads(raw)
+            def invalid_constant(value):
+                raise ValueError(value)
+            event = json.loads(raw, parse_constant=invalid_constant)
             if not isinstance(event, dict):
                 raise ValueError
         except Exception:
             self._send(400, {"error": "MALFORMED_JSON"})
             return
         try:
-            status, body = ENGINE.decide_with_status(event)
+            status, body = self.service.decide_with_status(event)
             self._send(status, body)
         except EngineError as exc:
             self._send(exc.status, {"error": exc.code})
@@ -64,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     host = "0.0.0.0"
     port = int(os.environ.get("PORT", "8080"))
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = NightWatchHTTPServer((host, port), Handler)
     print(f"Night Watch listening on {host}:{port}")
     server.serve_forever()
 
