@@ -13,7 +13,7 @@ The full plan is in [`TEST_PLAN.md`](./TEST_PLAN.md). The runnable suite impleme
 | `TEST_PLAN.md` | Full test plan: objectives, quality gates, unit cases, API cases, E2E scenarios, traceability, risks. |
 | `cases/rule_compilation_cases.json` | 20 English → compiled-AST fixtures. `RC-001..003` are verbatim Night 0 rules. |
 | `e2e/replay_night.py` | Runnable Night 0 replay harness (standard library only). Honours `waves`/`ooo` ordering, compares every graded field, checks the 8 s limit, optional duplicate pass. |
-| `support.py` | Shared fixtures: live stdlib HTTP service, request helper, event builders, response assertions. |
+| `support.py` | Shared fixtures: FastAPI/Uvicorn service, request helper, event builders, response assertions. |
 | `unit/` | Compiler, feature and evaluator tests. |
 | `api/` | HTTP validation matrix, contract/response-shape tests, pipeline/ledger/hold/freeze/verdict tests. |
 | `api/test_synthetic_cases.py` | 12 additional PDF-derived request/response scenarios. |
@@ -62,7 +62,7 @@ Exit code is `0` only when every delivery matches and every duplicate is exact.
 ## Start the service
 
 ```bash
-PORT=8000 python app.py
+uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
 `GET /health` returns `{"status":"ok"}`. `POST /decide` accepts one event.

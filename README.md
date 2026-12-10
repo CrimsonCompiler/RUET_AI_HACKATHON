@@ -51,10 +51,10 @@ Night Watch receives financial events, evaluates natural-language fraud rules, m
 ## Run Locally
 
 ```bash
-git clone <repository-url>
-cd problem_set
+git clone https://github.com/CrimsonCompiler/RUET_AI_HACKATHON.git
+cd RUET_AI_HACKATHON
 python -m pip install -r requirements.txt
-python app.py
+uvicorn app:app --host 0.0.0.0 --port 8080
 ```
 
 The service starts on port `8080`.
@@ -62,7 +62,7 @@ The service starts on port `8080`.
 To use another port:
 
 ```bash
-PORT=8000 python app.py
+uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
 Health check:
@@ -110,7 +110,7 @@ Use these settings:
 
 ```text
 Build Command: pip install -r requirements.txt
-Start Command: python app.py
+Start Command: uvicorn app:app --host 0.0.0.0 --port $PORT
 ```
 
-The application reads Render's `PORT` environment variable automatically. Run one worker on one instance because session state lives in memory. Requests run concurrently within that worker, and the engine coordinates events for each session.
+Run one worker on one instance because session state lives in memory. Requests run concurrently within that worker, and the engine coordinates events for each session.

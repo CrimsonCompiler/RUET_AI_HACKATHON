@@ -36,3 +36,8 @@ Thumbs.db
 
 # Generated Postman run reports
 *.postman_test_run.json
+
+# Local synthetic and legacy test files
+syn_01_card.json
+test_engine.py
+test_rule_parser.py
