@@ -16,6 +16,7 @@ The full plan is in [`TEST_PLAN.md`](./TEST_PLAN.md). The runnable suite impleme
 | `support.py` | Shared fixtures: live stdlib HTTP service, request helper, event builders, response assertions. |
 | `unit/` | Compiler, feature and evaluator tests. |
 | `api/` | HTTP validation matrix, contract/response-shape tests, pipeline/ledger/hold/freeze/verdict tests. |
+| `api/test_synthetic_cases.py` | 12 additional PDF-derived request/response scenarios. |
 | `e2e/` | Night 0 golden replay plus ordering, gap, idempotency and isolation tests. |
 
 ## Run the suite
