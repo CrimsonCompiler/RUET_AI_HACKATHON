@@ -63,6 +63,8 @@ def test_freezing_decline_rule():
     ("the verdict is fraud", ("event.verdict", "eq", "FRAUD")),
     ("the largest amount of card payments on the same card in the last 120 minutes, including this one, is at least 200",
      ("f.card_max_120m", "gte", 200)),
+    ("the number of small card payments from the same card in the 10 minutes before this event is 3 or more",
+     ("f.small_card_10m", "gte", 3)),
 ])
 def test_literal_and_window_variants(condition, expected):
     rule = {"id": "P", "priority": 1, "enabled": True,

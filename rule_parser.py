@@ -503,6 +503,10 @@ def _card(win, a, inc, m):
         return None
     if inc:
         return None
+    # "small card payments" is a semantic feature, not the general card
+    # transaction count.  The feature evaluator enforces amount <= 100.
+    if re.search(r"\bsmall\b", a):
+        return "f.small_card_10m" if win == 10 else f"unsupported.small_card_{win}m"
     if re.search(r"\b100 taka orless\b|\bat most 100\b|\b100 or less\b", a):
         return "f.small_card_10m" if win == 10 else f"unsupported.small_card_{win}m"
     return {5: "f.card_cnt_5m", 10: "f.card_count_10m", 15: "f.card_txn_15m", 30: "f.card_30m"}.get(win, f"unsupported.card_count_{win}m")
