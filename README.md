@@ -1,71 +1,102 @@
 # Night Watch
 
-Night Watch is a deterministic real-time fraud-rule engine for the Byte City AI Hackathon.
+Deterministic real-time fraud decision engine built for the Byte City AI Hackathon.
 
-## Technology stack
+Night Watch receives financial events, evaluates natural-language fraud rules, maintains session state, and returns an immediate decision through an HTTP API.
+
+## Features
+
+- English rule parsing and compilation
+- Approve, hold, and decline decisions
+- Account freezes and hold-capacity limits
+- Balance and internal-transfer ledger handling
+- Analyst fraud/legitimate verdicts
+- Out-of-order event buffering and sequence validation
+- Exact duplicate replay responses
+- Built-in facts and historical transaction features
+
+## Technology Stack
 
 - Python 3.11+
 - Python standard library HTTP server
-- JSON-based event and ruleset processing
-- Pytest for automated testing
-- No database or external AI service required
+- JSON request/response format
+- Pytest test suite
+- No database or external service required
 
-## How it was built
+## Project Structure
 
-1. Parse and compile the spoken English rules into a structured rule tree.
-2. Validate every incoming event against the API contract.
-3. Keep an isolated state for each `session_id`.
-4. Buffer out-of-order events and process them by sequence number.
-5. Calculate built-in facts and historical features from the session history.
-6. Evaluate rules and apply balance, hold, freeze, and analyst-verdict logic.
-7. Return the decision synchronously through the HTTP API.
-8. Test the parser, ledger, validation, concurrency, ordering, duplicates, and Night 0.
+```text
+.
+├── app.py                         # HTTP server and API endpoints
+├── engine.py                      # Session state, ledger, features, decisions
+├── rule_parser.py                 # English rule compiler
+├── Night_Watch_Night_0.json       # Provided reference test data
+├── requirements.txt               # Deployment and test dependencies
+└── tests/
+    ├── api/                       # API and scenario tests
+    ├── unit/                      # Parser, evaluator, and feature tests
+    └── e2e/                       # Night 0 replay and ordering tests
+```
 
-## Project structure
+## How It Works
 
-| File or directory | Purpose |
-|---|---|
-| `app.py` | HTTP server and API endpoints |
-| `engine.py` | Session state, rules, features, ledger, and decisions |
-| `rule_parser.py` | English rule compiler |
-| `Night_Watch_Night_0.json` | Provided practice night |
-| `tests/` | Unit, API, and end-to-end tests |
+1. `POST /decide` receives one event.
+2. The event is validated against the API contract.
+3. Events are ordered by `session_id` and `seq`.
+4. Session history is used to calculate facts and features.
+5. Enabled rules are evaluated in priority order.
+6. The ledger applies balances, holds, freezes, and verdicts.
+7. A deterministic JSON response is returned.
 
-## Run locally
+## Run Locally
 
 ```bash
-cd /home/prof3ssor/Work/hakathon/problem_set
+git clone <repository-url>
+cd problem_set
+python -m pip install -r requirements.txt
 python app.py
 ```
 
-The server listens on port `8080`. Use another port with:
+The service starts on port `8080`.
+
+To use another port:
 
 ```bash
 PORT=8000 python app.py
 ```
 
-Endpoints:
+Health check:
+
+```bash
+curl http://localhost:8080/health
+```
+
+## API
+
+Endpoint:
 
 ```text
-GET  /health
 POST /decide
+Content-Type: application/json
 ```
+
+The endpoint accepts one event at a time. A money event returns fields such as `decision`, `reason_codes`, `matched_rules`, `actions`, `balance_after`, `facts`, and `explanation`.
 
 ## Test
 
-Install the test dependency if needed:
-
-```bash
-python -m pip install pytest
-```
-
-Run the complete suite:
+Run the full suite:
 
 ```bash
 python -m pytest -q --buffered-http
 ```
 
-Replay the provided Night 0 file against a running service:
+Run the newly added synthetic scenarios:
+
+```bash
+python -m pytest -q --buffered-http tests/api/test_synthetic_cases.py
+```
+
+Replay Night 0 against a running service:
 
 ```bash
 python tests/e2e/replay_night.py \
@@ -73,4 +104,13 @@ python tests/e2e/replay_night.py \
   --duplicate-seqs all
 ```
 
-For deployment, expose the service through a public HTTPS URL and keep one running process for the evaluation period.
+## Deployment on Render
+
+Use these settings:
+
+```text
+Build Command: pip install -r requirements.txt
+Start Command: python app.py
+```
+
+The application reads Render's `PORT` environment variable automatically.
